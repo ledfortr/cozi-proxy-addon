@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.5.1
+- A sheet row with a blank Points cell is skipped. The family keeps notes and
+  calculations on the chore sheet ("Per hour rate", "Calculate %"), and 2.5.0
+  imported them as chores, so the board grew rooms called "25" and "60". A real
+  chore worth nothing says 0.
+
 ## 2.5.0
 - Points stop at the weekly target. Once a kid's effective score (banked points
   plus HA's carry-in for a short week) reaches 100, LEDPOINTS stop counting and

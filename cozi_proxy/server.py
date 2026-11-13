@@ -1070,6 +1070,11 @@ async def _from_sheet(url):
         name = val(row, "name")
         if not name:
             continue
+        # A row with a blank Points cell is a note or a calculation the family
+        # keeps on the sheet ("Per hour rate"), not a chore. A real chore worth
+        # nothing says 0.
+        if not val(row, "points"):
+            continue
         try:
             pts = int(float(val(row, "points") or 0))
         except ValueError:
