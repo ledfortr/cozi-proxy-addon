@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.5.0
+- Points stop at the weekly target. Once a kid's effective score (banked points
+  plus HA's carry-in for a short week) reaches 100, LEDPOINTS stop counting and
+  every further approved job pays by the clock instead: its minutes at $25 an
+  hour, per kid. This replaces the $1-a-point-over-100 payout to the leader only.
+  The job that crosses 100 still counts as points.
+- Jobs are walked in the order they were finished (`done_at`), not the order a
+  parent approved them, so a Sunday-night batch approval cannot change which job
+  crossed the line.
+- The sheet's new "Time" column is read as `minutes` (20, "20 min", "45m",
+  "1.5 hr", "1:15", "1 hr 30 min"). A claim copies the job's minutes when it is
+  taken. `/chores/add`, `/chores/edit` and `/chores/adhoc` accept `minutes`.
+- `GET /chores` adds `earnings` per kid (points, carry, effective, capped,
+  minutes, pay, paid_claims, unpriced_claims) and `pay_per_hour`. `totals` for
+  the kids are now the capped points. The carry-in is read from
+  `input_number.<kid>_carry` in HA, at most once a minute.
+- A closed week banks `earnings` and `pay_per_hour` in history, and marks each
+  job that paid by the minute with `paid_minutes`.
+- The casino closes for a kid who has reached the target; their points are locked.
+
 ## 2.4.0
 - `POST /chores/adhoc` now closes a one-off job out and approves it on the spot.
   A one-off is nearly always work that already happened, so the old path cost
