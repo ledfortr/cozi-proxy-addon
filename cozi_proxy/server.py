@@ -1101,11 +1101,20 @@ def _map_columns(fieldnames):
     heads = [h for h in fieldnames if h]
     cols, taken = {}, set()
 
-    def claim(field, *needles):
-        for h in heads:
-            if h in taken:
-                continue
+    def claim(field, *needles, avoid=()):
+        # A header that IS a needle ("Time", "Points") wins before any keyword
+        # hit, so a helper column like "% of hour" or "Dollar value" cannot take
+        # the field just by sitting to its left.
+        free = [h for h in heads if h not in taken]
+        for h in free:
+            if h.strip().lower() in needles:
+                cols[field] = h
+                taken.add(h)
+                return
+        for h in free:
             lh = h.strip().lower()
+            if any(a in lh for a in avoid):
+                continue
             if any(n in lh for n in needles):
                 cols[field] = h
                 taken.add(h)
@@ -1115,8 +1124,11 @@ def _map_columns(fieldnames):
     claim("frequency", "frequen", "how often", "repeat", "cadence", "schedule")
     claim("description", "detail", "step", "descri", "how", "note", "instruction")
     claim("room", "room", "area", "location", "where", "zone")
-    claim("minutes", "minute", "time", "duration", "hour")
-    claim("points", "point", "pts", "value", "worth")
+    # The sheet also carries "% of hour" and "Dollar value" helper columns.
+    claim("minutes", "time", "minutes", "minute", "duration", "hour",
+          avoid=("%", "dollar", "$", "value", "rate", "pay"))
+    claim("points", "points", "point", "pts", "value", "worth",
+          avoid=("%", "dollar", "$", "rate", "pay"))
     claim("kind", "type", "kind", "required", "optional", "categ")
     claim("name", "chore", "task", "job", "title", "name")
     return cols

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.5.2
+- Sheet headers that exactly name a field ("Time", "Points") now win before
+  keyword matches. The sheet gained "% of hour" and "Dollar value" helper
+  columns, and keyword matching alone would hand them the minutes and points
+  fields whenever they sat to the left of the real columns. Minutes and points
+  also skip headers mentioning %, dollar, $, rate or pay.
+
 ## 2.5.1
 - A sheet row with a blank Points cell is skipped. The family keeps notes and
   calculations on the chore sheet ("Per hour rate", "Calculate %"), and 2.5.0
