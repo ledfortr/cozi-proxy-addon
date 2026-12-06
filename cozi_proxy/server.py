@@ -1,6 +1,7 @@
 import os
 import json
 import asyncio
+import time
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from cozi import Cozi
@@ -1420,12 +1421,27 @@ async def _meals_fetch(force=False):
     return rows
 
 
+MEALS_SYNC_GRACE = 900   # published CSV lags; after this the sheet is the truth
+
+
+def _meals_extra_live(m, have):
+    """An added meal still worth listing: not on the sheet yet, and either not
+    written to the sheet or written recently enough that the published CSV may
+    simply lag. Written long ago and still absent means someone deleted the row,
+    and the sheet wins."""
+    if m.get("name", "").lower() in have:
+        return False
+    if m.get("synced"):
+        return (time.time() - float(m.get("synced_at") or 0)) < MEALS_SYNC_GRACE
+    return True
+
+
 def _meals_merged(rows, d):
     """Sheet rows plus meals added from the dashboard that the published sheet
     does not show yet. An added meal drops out of meals_extra once the sheet
     has it, so nothing is listed twice."""
     have = {m["name"].lower() for m in rows}
-    extra = [m for m in d.get("meals_extra", []) if m.get("name", "").lower() not in have]
+    extra = [m for m in d.get("meals_extra", []) if _meals_extra_live(m, have)]
     out = list(rows) + [{"name": m["name"], "fast": m.get("pre_time", "").lower().startswith("fast"),
                          "pre_time": m.get("pre_time", "Normal"), "last_cooked": "",
                          "new": True, "added_by": m.get("added_by", "")} for m in extra]
@@ -1442,7 +1458,7 @@ async def meals_get(refresh: bool = False):
         async with _chores_lock:                 # the sheet caught up: forget those
             d2 = _chores_read()
             have = {m["name"].lower() for m in rows}
-            d2["meals_extra"] = [m for m in d2.get("meals_extra", []) if m.get("name", "").lower() not in have]
+            d2["meals_extra"] = [m for m in d2.get("meals_extra", []) if _meals_extra_live(m, have)]
             _chores_write(d2)
     if any(not m.get("synced") for m in extra) and (d.get("meals_webhook") or "").strip():
         asyncio.create_task(_meals_push_pending())
@@ -1519,6 +1535,7 @@ async def _meals_push_pending():
                 for m in d2.get("meals_extra", []):
                     if m.get("name", "").lower() in done:
                         m["synced"] = True
+                        m["synced_at"] = time.time()
                 _chores_write(d2)
             MEALS_CACHE["at"] = 0.0          # re-read the sheet on the next /meals
 

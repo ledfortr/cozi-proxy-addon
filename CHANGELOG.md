@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.7.1
+- The Meals tab wins over added meals. An added meal that was written to the
+  sheet more than 15 minutes ago and is no longer on it was deleted by hand, so
+  `/meals` stops listing it and forgets it. Before, a deleted test meal stayed
+  in the Dinner Requests list with a NEW tag forever.
+
 ## 2.7.0
 - Add new meal. `POST /meals/add {name, who, fast}` stores a meal the family
   typed into the Dinner Requests wizard. It is deduped case-insensitively
