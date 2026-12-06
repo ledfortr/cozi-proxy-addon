@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.6.0
+- Dinner requests. `POST /meals/requests {who, meals}` stores one list per
+  person (ian, evan or parents), replaced on every submit. `GET /meals/requests`
+  serves every list submitted in the last 7 days, so old picks age out without a
+  weekly job. The dashboard's Dinner Requests card writes here and the meal
+  planner reads it.
+
 ## 2.5.2
 - Sheet headers that exactly name a field ("Time", "Points") now win before
   keyword matches. The sheet gained "% of hour" and "Dollar value" helper

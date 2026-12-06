@@ -1532,6 +1532,68 @@ async def meals_tracker_csv():
     return Response(content=buf.getvalue(), media_type="text/csv")
 
 
+# ---------------------------------------------------------------- dinner requests
+# Each person ticks the meals they want this week on the dashboard; mom drags
+# them into the planner. One list per person, replaced on every submit. A list
+# older than REQ_MAX_AGE_DAYS stops being served, so last week's picks age out
+# on their own without a Monday job.
+REQ_WHO = ("ian", "evan", "parents")
+REQ_MAX_AGE_DAYS = 7
+
+
+class MealRequest(BaseModel):
+    who: str
+    meals: list = []
+
+
+def _req_store(d):
+    return d.setdefault("meal_requests", {})
+
+
+def _req_live(d):
+    import datetime as _dt
+    out = {}
+    cutoff = _now_local() - _dt.timedelta(days=REQ_MAX_AGE_DAYS)
+    for who, row in (_req_store(d) or {}).items():
+        try:
+            at = _dt.datetime.fromisoformat(row.get("at", ""))
+            if at.tzinfo is None and cutoff.tzinfo is not None:
+                at = at.replace(tzinfo=cutoff.tzinfo)
+        except Exception:
+            continue
+        if at >= cutoff:
+            out[who] = {"meals": list(row.get("meals") or []), "at": row.get("at")}
+    return out
+
+
+@app.get("/meals/requests")
+async def meals_requests_get():
+    d = _chores_read()
+    live = _req_live(d)
+    return {"requests": live, "who": list(REQ_WHO),
+            "submitted": [w for w in REQ_WHO if w in live],
+            "max_age_days": REQ_MAX_AGE_DAYS}
+
+
+@app.post("/meals/requests")
+async def meals_requests_post(req: MealRequest):
+    who = (req.who or "").strip().lower()
+    if who not in REQ_WHO:
+        raise HTTPException(status_code=400, detail="who must be one of %s" % ", ".join(REQ_WHO))
+    seen, meals = set(), []
+    for m in req.meals or []:
+        m = str(m or "").strip()[:80]
+        if m and m.lower() not in seen:
+            seen.add(m.lower())
+            meals.append(m)
+    async with _chores_lock:
+        d = _chores_read()
+        _req_store(d)[who] = {"meals": meals[:40],
+                              "at": _now_local().isoformat(timespec="seconds")}
+        _chores_write(d)
+    return {"status": "ok", "who": who, "meals": meals[:40]}
+
+
 @app.get("/chores")
 async def chores_get():
     await _refresh_carry()
