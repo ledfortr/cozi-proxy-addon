@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.7.0
+- Add new meal. `POST /meals/add {name, who, fast}` stores a meal the family
+  typed into the Dinner Requests wizard. It is deduped case-insensitively
+  against the sheet and earlier adds, and `/meals` serves it straight away with
+  `new: true` until the Meals tab has it, then drops the local copy.
+- `POST /meals/webhook {url, secret}` sets an Apps Script web app that appends
+  added meals to the Meals tab. Unsynced adds are retried on every `/meals`
+  refresh.
+
 ## 2.6.0
 - Dinner requests. `POST /meals/requests {who, meals}` stores one list per
   person (ian, evan or parents), replaced on every submit. `GET /meals/requests`

@@ -1420,9 +1420,33 @@ async def _meals_fetch(force=False):
     return rows
 
 
+def _meals_merged(rows, d):
+    """Sheet rows plus meals added from the dashboard that the published sheet
+    does not show yet. An added meal drops out of meals_extra once the sheet
+    has it, so nothing is listed twice."""
+    have = {m["name"].lower() for m in rows}
+    extra = [m for m in d.get("meals_extra", []) if m.get("name", "").lower() not in have]
+    out = list(rows) + [{"name": m["name"], "fast": m.get("pre_time", "").lower().startswith("fast"),
+                         "pre_time": m.get("pre_time", "Normal"), "last_cooked": "",
+                         "new": True, "added_by": m.get("added_by", "")} for m in extra]
+    out.sort(key=lambda m: m["name"].lower())
+    return out, extra
+
+
 @app.get("/meals")
 async def meals_get(refresh: bool = False):
     rows = await _meals_fetch(force=refresh)
+    d = _chores_read()
+    merged, extra = _meals_merged(rows, d)
+    if rows and len(extra) != len(d.get("meals_extra", [])):
+        async with _chores_lock:                 # the sheet caught up: forget those
+            d2 = _chores_read()
+            have = {m["name"].lower() for m in rows}
+            d2["meals_extra"] = [m for m in d2.get("meals_extra", []) if m.get("name", "").lower() not in have]
+            _chores_write(d2)
+    if any(not m.get("synced") for m in extra) and (d.get("meals_webhook") or "").strip():
+        asyncio.create_task(_meals_push_pending())
+    rows = merged
     return {"meals": rows, "count": len(rows),
             "fast_count": sum(1 for m in rows if m["fast"]),
             "error": MEALS_CACHE["err"], "url_set": bool(_meals_url())}
@@ -1441,6 +1465,100 @@ async def meals_set_url(req: MealsUrl):
     MEALS_CACHE["rows"] = []
     rows = await _meals_fetch(force=True)
     return {"status": "ok", "count": len(rows), "error": MEALS_CACHE["err"]}
+
+
+# ---------------------------------------------------------------- add a meal
+# The workbook is published read-only, so a new meal is kept locally (and shown
+# at once) and pushed to the Meals tab through a Google Apps Script web app bound
+# to the workbook. meals_webhook / meals_webhook_secret are set with
+# POST /meals/webhook; until they are, meals stay local and are retried later.
+class MealAdd(BaseModel):
+    name: str
+    who: str = ""
+    fast: bool = False
+
+
+class MealsWebhook(BaseModel):
+    url: str = ""
+    secret: str = ""
+
+
+async def _meals_push_one(url, secret, m):
+    try:
+        async with aiohttp.ClientSession() as sess:
+            async with sess.post(url, json={"secret": secret, "name": m["name"],
+                                            "pre_time": m.get("pre_time", "Normal"),
+                                            "added_by": m.get("added_by", "")},
+                                 timeout=aiohttp.ClientTimeout(total=25)) as r:
+                txt = await r.text()
+                return r.status < 400 and '"ok":true' in txt.replace(" ", "")
+    except Exception as e:
+        print("meals webhook failed: %s" % str(e)[:120])
+        return False
+
+
+_meals_push_lock = asyncio.Lock()
+
+
+async def _meals_push_pending():
+    if _meals_push_lock.locked():
+        return
+    async with _meals_push_lock:
+        d = _chores_read()
+        url = (d.get("meals_webhook") or "").strip()
+        secret = d.get("meals_webhook_secret") or ""
+        if not url:
+            return
+        done = []
+        for m in d.get("meals_extra", []):
+            if not m.get("synced") and await _meals_push_one(url, secret, m):
+                done.append(m["name"].lower())
+        if done:
+            async with _chores_lock:
+                d2 = _chores_read()
+                for m in d2.get("meals_extra", []):
+                    if m.get("name", "").lower() in done:
+                        m["synced"] = True
+                _chores_write(d2)
+            MEALS_CACHE["at"] = 0.0          # re-read the sheet on the next /meals
+
+
+@app.post("/meals/add")
+async def meals_add(req: MealAdd):
+    name = " ".join((req.name or "").split())[:60]
+    if len(name) < 2:
+        raise HTTPException(status_code=400, detail="meal name is too short")
+    rows = await _meals_fetch()
+    async with _chores_lock:
+        d = _chores_read()
+        known = {m["name"].lower() for m in rows} | {m.get("name", "").lower() for m in d.get("meals_extra", [])}
+        if name.lower() in known:
+            return {"status": "exists", "name": name}
+        d.setdefault("meals_extra", []).append({
+            "name": name, "pre_time": "Fast" if req.fast else "Normal",
+            "added_by": (req.who or "").strip().lower()[:20],
+            "at": _now_local().isoformat(timespec="seconds"), "synced": False})
+        _chores_write(d)
+        hooked = bool((d.get("meals_webhook") or "").strip())
+    if hooked:
+        await _meals_push_pending()
+    d = _chores_read()
+    row = next((m for m in d.get("meals_extra", []) if m.get("name", "").lower() == name.lower()), {})
+    return {"status": "ok", "name": name, "synced": bool(row.get("synced")), "webhook": hooked}
+
+
+@app.post("/meals/webhook")
+async def meals_set_webhook(req: MealsWebhook):
+    async with _chores_lock:
+        d = _chores_read()
+        d["meals_webhook"] = (req.url or "").strip()
+        if req.secret:
+            d["meals_webhook_secret"] = req.secret
+        _chores_write(d)
+    await _meals_push_pending()
+    d = _chores_read()
+    return {"status": "ok", "webhook": bool(d["meals_webhook"]),
+            "pending": sum(1 for m in d.get("meals_extra", []) if not m.get("synced"))}
 
 
 # ---------------------------------------------------------------- meal tracker
