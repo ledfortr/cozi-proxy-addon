@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.7.4
+- Every `/chores` request reads HA's carry first (cached 60 s). It used to be
+  read only by `GET /chores`, so after an add-on restart a casino bet or the
+  Monday roll scored with carry 0: Evan at -45 read as capped and was refused.
+
 ## 2.7.3
 - Casino bets are on unrealized points. A bet is checked against MAX_BET (20)
   only, not against the points in hand, so a kid at 0 or in deficit can still

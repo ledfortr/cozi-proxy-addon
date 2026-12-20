@@ -871,6 +871,19 @@ async def _refresh_carry():
             pass
 
 
+@app.middleware("http")
+async def _carry_fresh(request, call_next):
+    # Every chores call can score (casino bets, the Monday roll, approvals), and
+    # CARRY starts empty after an add-on restart - a kid in deficit read as
+    # capped and the casino refused him. Read HA's carry first (cached 60 s).
+    if request.url.path.startswith("/chores"):
+        try:
+            await _refresh_carry()
+        except Exception:
+            pass
+    return await call_next(request)
+
+
 def _job_order(cl):
     """Jobs count in the order they were FINISHED, not the order a parent got
     round to approving them, so a Sunday-night batch approval can't reshuffle
