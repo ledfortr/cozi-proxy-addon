@@ -2461,6 +2461,27 @@ async def chores_reset():
     return {"status": "ok", "reset": n, "week_start": d.get("week_start")}
 
 
+# Casino bets are on UNREALIZED points: a kid can bet at 0 or below and dig
+# further into the hole (Tom, 2026-12-20). The only limit is MAX_BET per bet.
+MAX_BET = 20
+
+
+def _balance(d, kid):
+    """The kid's scoreboard balance: carry-in + casino net + job points."""
+    return int(_earnings(d)[kid]["effective"])
+
+
+def _check_bet(d, kid, wager):
+    e = _earnings(d)[kid]
+    if e["capped"]:
+        raise HTTPException(status_code=409,
+                            detail="You already hit %d this week. Points are locked; "
+                                   "jobs pay cash now." % int(d.get("target", 100)))
+    if wager > MAX_BET:
+        raise HTTPException(status_code=409, detail="Max bet is %d points." % MAX_BET)
+    return int(e["effective"])
+
+
 class ChoreGamble(BaseModel):
     kid: str                     # ian or evan
     wager: int
@@ -2476,8 +2497,8 @@ async def chores_gamble(req: ChoreGamble):
     """Chore Casino: a kid stakes some of their weekly points on a 1-in-4 spin.
     Win -> the wager is doubled (net +wager); lose -> the wager is gone (-wager).
     The RNG is decided HERE, server-side, so the reels can't be rigged from the
-    browser. The wager is capped at what the kid currently has, so a score can't
-    go negative."""
+    browser. Bets are on unrealized points: up to MAX_BET a bet, and the
+    balance may go (further) negative."""
     import random
     kid = req.kid.lower()
     if kid not in ("ian", "evan"):
@@ -2488,16 +2509,7 @@ async def chores_gamble(req: ChoreGamble):
     async with _chores_lock:
         d = _chores_read()
         d.setdefault("log", {}).setdefault(kid, [])
-        e = _earnings(d)[kid]
-        if e["capped"]:
-            raise HTTPException(status_code=409,
-                                detail="You already hit %d this week. Points are locked; "
-                                       "jobs pay cash now." % int(d.get("target", 100)))
-        total = e["points"]
-        if wager > total:
-            raise HTTPException(status_code=409,
-                                detail="You only have %d point%s to bet."
-                                       % (total, "" if total == 1 else "s"))
+        total = _check_bet(d, kid, wager)
         win = random.random() < GAMBLE_WIN_ODDS
         delta = wager if win else -wager
         d["log"][kid].append({
@@ -2552,10 +2564,7 @@ async def mines_start(req: MinesStart):
     async with _chores_lock:
         d = _chores_read()
         d.setdefault("log", {}).setdefault(kid, [])
-        total = sum(int(e.get("points", 0)) for e in d["log"][kid])
-        if wager > total:
-            raise HTTPException(status_code=409,
-                                detail="You only have %d point%s to bet." % (total, "" if total == 1 else "s"))
+        total = _check_bet(d, kid, wager)
         # stake is taken up front; you win it back (times the multiplier) only on a cash-out
         d["log"][kid].append({"chore_id": None, "kind": "mines",
                               "name": "💣 Mines bet -%d" % wager, "points": -wager,
@@ -2595,7 +2604,7 @@ async def mines_pick(req: MinesPick):
                                   "name": "💣 Mines JACKPOT +%d" % cashout, "points": cashout,
                                   "at": _today().isoformat()})
             g["active"] = False
-            new_total = sum(int(e.get("points", 0)) for e in d["log"][kid])
+            new_total = _balance(d, kid)
             _chores_write(d)
             return {"mine": False, "tile": tile, "gems": gems, "multiplier": mult,
                     "cashout": cashout, "auto_cashout": True, "new_total": new_total}
@@ -2620,7 +2629,7 @@ async def mines_cashout(req: MinesGame):
                               "name": "💣 Mines cashout +%d" % payout, "points": payout,
                               "at": _today().isoformat()})
         g["active"] = False
-        new_total = sum(int(e.get("points", 0)) for e in d["log"][kid])
+        new_total = _balance(d, kid)
         _chores_write(d)
     return {"payout": payout, "multiplier": mult, "gems": gems, "new_total": new_total}
 
@@ -2682,10 +2691,7 @@ async def bj_start(req: BjStart):
     async with _chores_lock:
         d = _chores_read()
         d.setdefault("log", {}).setdefault(kid, [])
-        total = sum(int(e.get("points", 0)) for e in d["log"][kid])
-        if wager > total:
-            raise HTTPException(status_code=409,
-                                detail="You only have %d point%s to bet." % (total, "" if total == 1 else "s"))
+        total = _check_bet(d, kid, wager)
         _bj_win_log(d, kid, "🃏 Blackjack bet -%d" % wager, -wager)
         deck = _bj_deck()
         player = [deck.pop(), deck.pop()]
@@ -2706,7 +2712,7 @@ async def bj_start(req: BjStart):
             else:                                        # dealer 21 (or push) -> dealer wins
                 payout = 0
                 result = "dealer"
-            new_total = sum(int(e.get("points", 0)) for e in d["log"][kid])
+            new_total = _balance(d, kid)
             _chores_write(d)
             return {"game_id": gid, "player": player, "dealer": dealer, "player_total": pv,
                     "dealer_total": dv, "done": True, "result": result, "payout": payout,
@@ -2751,7 +2757,7 @@ async def bj_stand(req: BjGame):
         if win:
             _bj_win_log(d, kid, "🃏 Blackjack WIN +%d" % payout, payout)
         g["active"] = False
-        new_total = sum(int(e.get("points", 0)) for e in d["log"][kid])
+        new_total = _balance(d, kid)
         _chores_write(d)
     return {"player": g["player"], "dealer": g["dealer"], "player_total": pv, "dealer_total": dv,
             "done": True, "result": "win" if win else "lose", "payout": payout, "new_total": new_total}

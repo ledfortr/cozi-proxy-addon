@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.7.3
+- Casino bets are on unrealized points. A bet is checked against MAX_BET (20)
+  only, not against the points in hand, so a kid at 0 or in deficit can still
+  play and a loss takes the balance further negative. `new_total` is now the
+  scoreboard balance (carry + casino + jobs). Hitting 100 still closes the casino.
+
 ## 2.7.2
 - Late approval for a closed week. `POST /chores/history/approve
   {week_start, claim_ids, carry}` moves finished jobs from that week's
