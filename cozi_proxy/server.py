@@ -2343,6 +2343,79 @@ async def chores_history_annotate(req: HistoryAnnotate):
             "completed": len(req.completed), "unapproved": len(req.unapproved)}
 
 
+class HistoryApprove(BaseModel):
+    week_start: str
+    claim_ids: list[int] = []
+    carry: dict = {}          # optional {kid: carry-in} to rescore the week with
+
+
+def _rescore_week(wk, carry_override, target):
+    """Rescore a closed week from its banked jobs, the same walk as _earnings:
+    carry + casino + jobs in finish order, points stop at the target, later
+    jobs pay their minutes. The casino net is not stored per week, so it is
+    recovered from the old record (points minus job points, uncapped weeks only)."""
+    old = wk.get("earnings") or {}
+    for kid in ("ian", "evan"):
+        o = old.get(kid) or {}
+        jobs = sorted((c for c in wk.get("completed", []) if c.get("by") == kid),
+                      key=_job_order)
+        c0 = int(carry_override.get(kid, o.get("carry", 0)) or 0)
+        casino = int(o["casino"]) if "casino" in o else 0
+        if "casino" not in o and o and not o.get("capped"):
+            casino = int(o.get("points", 0)) - sum(int(c.get("points", 0)) for c in jobs
+                                                    if not c.get("late_approved"))
+        run, pts, mins = c0 + casino, casino, 0
+        for c in jobs:
+            c.pop("paid_minutes", None)
+            if run < target:
+                run += int(c.get("points", 0))
+                pts += int(c.get("points", 0))
+                continue
+            mins += int(c.get("minutes") or 0)
+            c["paid_minutes"] = True
+        capped = run >= target
+        if capped:
+            pts = target - c0
+        old[kid] = {"points": pts, "carry": c0, "effective": c0 + pts, "capped": capped,
+                    "minutes": mins, "pay": round(mins * PAY_PER_HOUR / 60.0, 2),
+                    "casino": casino}
+        wk.setdefault("totals", {})[kid] = pts
+    wk["earnings"] = old
+
+
+@app.post("/chores/history/approve")
+async def chores_history_approve(req: HistoryApprove):
+    """Approve finished jobs that a closed week left unapproved, and rescore it.
+
+    Only claims sitting in that week's `unapproved` list with a done_at can be
+    moved; nothing already banked can be changed. An optional carry rescores
+    the week with a corrected carry-in (the carry lives in HA, not here)."""
+    async with _chores_lock:
+        d = _chores_read()
+        wk = next((h for h in d.get("history", [])
+                   if h.get("week_start") == req.week_start), None)
+        if not wk:
+            raise HTTPException(status_code=404, detail="no closed week starting %s" % req.week_start)
+        now = _now_local().isoformat(timespec="seconds")
+        moved = []
+        for cid in req.claim_ids:
+            rec = next((u for u in wk.get("unapproved", []) if u.get("claim_id") == cid), None)
+            if not rec:
+                raise HTTPException(status_code=404, detail="claim %s is not unapproved in that week" % cid)
+            if not rec.get("done_at"):
+                raise HTTPException(status_code=409, detail="claim %s was never finished" % cid)
+            wk["unapproved"].remove(rec)
+            rec["approved_at"] = now
+            rec["late_approved"] = True
+            wk.setdefault("completed", []).append(rec)
+            moved.append(cid)
+        _rescore_week(wk, {k: v for k, v in (req.carry or {}).items() if k in ("ian", "evan")},
+                      int(d.get("target", 100)))
+        _chores_write(d)
+    return {"status": "ok", "week_start": req.week_start, "approved": moved,
+            "earnings": wk["earnings"], "totals": wk["totals"]}
+
+
 @app.post("/chores/newweek")
 async def chores_newweek():
     async with _chores_lock:

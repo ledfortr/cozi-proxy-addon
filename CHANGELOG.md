@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.7.2
+- Late approval for a closed week. `POST /chores/history/approve
+  {week_start, claim_ids, carry}` moves finished jobs from that week's
+  `unapproved` list into `completed` (marked `late_approved`) and rescores the
+  week with the same capped walk as the live week. An optional `carry`
+  rescores it with a corrected carry-in. Jobs never marked done are refused.
+
 ## 2.7.1
 - The Meals tab wins over added meals. An added meal that was written to the
   sheet more than 15 minutes ago and is no longer on it was deleted by hand, so
